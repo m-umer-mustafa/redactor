@@ -100,7 +100,7 @@ class RedactionWorker(QRunnable):
                 return
 
             self.signals.started.emit(self.file_id)
-            self.signals.progress.emit(self.file_id, 20, "Extracted Text")
+            self.signals.progress.emit(self.file_id, 20, "Reading the text")
 
             raw_text = DocumentParser.parse(self.file_path)
             if not raw_text:
@@ -111,7 +111,7 @@ class RedactionWorker(QRunnable):
                 self.signals.error.emit(self.file_id, "Cancelled")
                 return
 
-            self.signals.progress.emit(self.file_id, 60, "Analyzing Entities")
+            self.signals.progress.emit(self.file_id, 60, "Finding names and numbers")
 
             if self.analyzer_engine is not None:
                 results = self.analyzer_engine.analyze_text(raw_text)
@@ -134,7 +134,7 @@ class RedactionWorker(QRunnable):
                 "raw_text": raw_text,
                 "snippets": snippets,
             }
-            self.signals.progress.emit(self.file_id, 100, "Ready for Review")
+            self.signals.progress.emit(self.file_id, 100, "Ready to review")
             self.signals.finished.emit(self.file_id, payload)
         except Exception as exc:
             self.signals.error.emit(self.file_id, str(exc))

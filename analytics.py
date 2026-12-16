@@ -25,6 +25,7 @@ import uuid
 import base64
 import time
 import sys
+import os
 from typing import Optional
 from urllib import request as urllib_request
 from urllib import parse as urllib_parse
@@ -44,7 +45,7 @@ GA4_ENDPOINT = (
 MIXPANEL_ENDPOINT = "https://api.mixpanel.com/track"
 
 # Set to False to disable all analytics (e.g. in CI / testing)
-ANALYTICS_ENABLED = True
+ANALYTICS_ENABLED = os.environ.get("REDACTOR_NO_ANALYTICS") != "1"
 
 # Network timeout in seconds — keep short so offline use is unaffected
 REQUEST_TIMEOUT = 3

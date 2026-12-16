@@ -1,9 +1,8 @@
 import os
 
 from PyQt6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer, pyqtSignal, QRect, QRectF
-from PyQt6.QtGui import QFont, QPainter, QColor, QPainterPath, QPen
+from PyQt6.QtGui import QPainter, QColor, QPainterPath, QPen
 from PyQt6.QtWidgets import (
-    QDialog,
     QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
@@ -12,6 +11,23 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+import theme
+
+SUPPORTED = (".pdf", ".docx")
+
+
+def set_kind(button: QPushButton, kind: str) -> QPushButton:
+    """Tag a button for the stylesheet (secondary, danger, icon)."""
+    button.setProperty("kind", kind)
+    button.style().unpolish(button)
+    button.style().polish(button)
+    return button
+
+
+def restyle(widget: QWidget) -> None:
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
 
 
 class MultiFileDropZone(QFrame):
@@ -22,76 +38,51 @@ class MultiFileDropZone(QFrame):
         super().__init__()
         self.setAcceptDrops(True)
         self.setObjectName("dropzone")
-        self._reset_style()
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(32, 32, 32, 32)
+        layout.setSpacing(6)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        title = QLabel("Drop Files To Start Batch")
+        title = QLabel("Drop PDFs or Word files here")
+        title.setObjectName("DropTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setFont(QFont("Inter", 18, QFont.Weight.Bold))
 
-        subtitle = QLabel("Supports multiple PDF and DOCX files")
+        subtitle = QLabel("Add as many as you like. They're read here and never uploaded.")
+        subtitle.setObjectName("Muted")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        subtitle.setStyleSheet("color: #94A3B8; margin-bottom: 8px;")
-        subtitle.setFont(QFont("Inter", 11))
 
-        self.browse_btn = QPushButton("Or Browse Files...")
+        self.browse_btn = set_kind(QPushButton("Choose files…"), "secondary")
         self.browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.browse_btn.setStyleSheet("padding: 8px 16px; border-radius: 6px; background-color: palette(button); color: palette(button-text); margin-top: 10px; max-width: 200px;")
         self.browse_btn.clicked.connect(self.browseRequested.emit)
 
         layout.addWidget(title)
         layout.addWidget(subtitle)
+        layout.addSpacing(10)
         layout.addWidget(self.browse_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-    def _reset_style(self):
-        self.setStyleSheet(
-            """
-            #dropzone {
-                border: 2px dashed #334155;
-                border-radius: 16px;
-                background-color: rgba(30, 41, 59, 0.4);
-                padding: 32px;
-            }
-            QLabel {
-                background: transparent;
-            }
-            """
-        )
+    def _set_hot(self, hot: bool):
+        self.setProperty("hot", "true" if hot else "false")
+        restyle(self)
+
+    @staticmethod
+    def _accepted(event) -> list:
+        files = [u.toLocalFile() for u in event.mimeData().urls()]
+        return [f for f in files if os.path.isfile(f) and f.lower().endswith(SUPPORTED)]
 
     def dragEnterEvent(self, event):
-        if not event.mimeData().hasUrls():
-            event.ignore()
-            return
-
-        files = [u.toLocalFile() for u in event.mimeData().urls()]
-        accepted = [f for f in files if os.path.isfile(f) and f.lower().endswith((".pdf", ".docx"))]
-        if accepted:
-            self.setStyleSheet(
-                """
-                #dropzone {
-                    border: 2px dashed #3B82F6;
-                    border-radius: 16px;
-                    background-color: rgba(59, 130, 246, 0.1);
-                    padding: 32px;
-                }
-                QLabel {
-                    background: transparent;
-                }
-                """
-            )
+        if event.mimeData().hasUrls() and self._accepted(event):
+            self._set_hot(True)
             event.acceptProposedAction()
             return
         event.ignore()
 
     def dragLeaveEvent(self, _event):
-        self._reset_style()
+        self._set_hot(False)
 
     def dropEvent(self, event):
-        self._reset_style()
-        files = [u.toLocalFile() for u in event.mimeData().urls()]
-        accepted = [f for f in files if os.path.isfile(f) and f.lower().endswith((".pdf", ".docx"))]
+        self._set_hot(False)
+        accepted = self._accepted(event)
         if accepted:
             self.filesDropped.emit(accepted)
             event.acceptProposedAction()
@@ -108,16 +99,19 @@ class RowActionWidget(QWidget):
         self.file_id = file_id
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(6)
 
         self.review_btn = QPushButton("Review")
+        self.review_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.review_btn.setMinimumWidth(92)
         self.review_btn.setVisible(False)
         self.review_btn.clicked.connect(lambda: self.reviewRequested.emit(self.file_id))
 
-        self.cancel_btn = QPushButton("✕")
-        self.cancel_btn.setFixedWidth(28)
-        self.cancel_btn.setStyleSheet("background-color: transparent; color: #EF4444; font-weight: bold; border-radius: 4px; padding: 4px;")
+        self.cancel_btn = set_kind(QPushButton("Remove"), "icon")
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.setMinimumWidth(80)
+        self.cancel_btn.setToolTip("Stop and remove this file from the batch")
         self.cancel_btn.clicked.connect(lambda: self.cancelRequested.emit(self.file_id))
 
         layout.addWidget(self.review_btn)
@@ -132,34 +126,26 @@ class RowActionWidget(QWidget):
 
 class ToastNotification(QWidget):
     """
-    Frameless toast that slides in and fades out automatically.
+    A paper slip that rises into the bottom-right corner of the window, then fades.
+
+    It is a child widget (not a separate window), so it always sits inside the app.
+    One timer is restarted for every message, so a quick run of toasts doesn't cut
+    the latest one short, and the hide step is only attached while fading out.
     """
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         shell = QFrame(self)
         shell.setObjectName("toastShell")
-        shell.setStyleSheet(
-            """
-            #toastShell {
-                background-color: rgba(24, 24, 26, 235);
-                border: 1px solid #3f3f46;
-                border-radius: 10px;
-            }
-            """
-        )
-
         self.label = QLabel("")
-        self.label.setStyleSheet("color: #f5f5f5; padding: 10px 14px;")
-
-        wrapper = QVBoxLayout(self)
-        wrapper.setContentsMargins(0, 0, 0, 0)
         shell_layout = QVBoxLayout(shell)
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.addWidget(self.label)
+
+        wrapper = QVBoxLayout(self)
+        wrapper.setContentsMargins(0, 0, 0, 0)
         wrapper.addWidget(shell)
 
         self.opacity = QGraphicsOpacityEffect(self)
@@ -167,82 +153,75 @@ class ToastNotification(QWidget):
         self.opacity.setOpacity(0.0)
 
         self.slide_anim = QPropertyAnimation(self, b"pos", self)
-        self.slide_anim.setDuration(220)
-        self.slide_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.slide_anim.setDuration(240)
+        self.slide_anim.setEasingCurve(QEasingCurve.Type.OutQuint)
 
         self.fade_anim = QPropertyAnimation(self.opacity, b"opacity", self)
-        self.fade_anim.setDuration(280)
-        self.fade_anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self.fade_anim.setDuration(200)
+        self.fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self._fade_out)
 
         self.hide()
 
-    def show_toast(self, message: str, duration_ms: int = 3000):
-        self.label.setText(message)
-        self.adjustSize()
+    def _detach_hide(self):
+        try:
+            self.fade_anim.finished.disconnect(self.hide)
+        except TypeError:
+            pass
 
+    def show_toast(self, message: str, duration_ms: int = 3000):
         parent = self.parentWidget()
         if parent is None:
             return
+        self._detach_hide()
+        self.label.setText(message)
+        # polish first so the stylesheet's padding counts toward the size
+        # the shell and wrapper have no margins, so the toast is exactly the label's size;
+        # the layout's cached hint goes stale between messages
+        self.label.ensurePolished()
+        self.resize(self.label.sizeHint())
 
-        end_x = parent.width() - self.width() - 24
-        end_y = parent.height() - self.height() - 24
-        start = QPoint(parent.width() + 10, end_y)
-        end = QPoint(end_x, end_y)
+        end = QPoint(parent.width() - self.width() - 24, parent.height() - self.height() - 24)
+        start = QPoint(end.x(), end.y() + 14)
+        already_up = self.isVisible() and self.opacity.opacity() > 0.5
 
-        self.move(start)
         self.show()
         self.raise_()
-
         self.slide_anim.stop()
-        self.slide_anim.setStartValue(start)
-        self.slide_anim.setEndValue(end)
-        self.slide_anim.start()
+        if already_up:
+            self.move(end)
+        else:
+            self.slide_anim.setStartValue(start)
+            self.slide_anim.setEndValue(end)
+            self.slide_anim.start()
 
         self.fade_anim.stop()
-        self.fade_anim.setStartValue(0.0)
+        self.fade_anim.setStartValue(self.opacity.opacity())
         self.fade_anim.setEndValue(1.0)
         self.fade_anim.start()
 
-        QTimer.singleShot(duration_ms, self._fade_out)
+        self.timer.start(duration_ms)
 
     def _fade_out(self):
         self.fade_anim.stop()
         self.fade_anim.setStartValue(self.opacity.opacity())
         self.fade_anim.setEndValue(0.0)
-        try:
-            self.fade_anim.finished.disconnect(self.hide)
-        except TypeError:
-            pass
+        self._detach_hide()
         self.fade_anim.finished.connect(self.hide)
         self.fade_anim.start()
 
 
 class BackgroundProgressBanner(QFrame):
-    """
-    Small persistent banner shown when processing continues in background.
-    """
+    """Shown on other pages while files are still being read in the background."""
 
     def __init__(self):
         super().__init__()
         self.setObjectName("progressBanner")
-        self.setStyleSheet(
-            """
-            #progressBanner {
-                background-color: #1E3A8A;
-                border: 1px solid #3B82F6;
-                border-radius: 10px;
-                padding: 6px 12px;
-            }
-            QLabel {
-                color: #DBEAFE;
-                font-family: 'Inter', 'Segoe UI', sans-serif;
-                font-weight: 500;
-            }
-            """
-        )
-
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 6, 10, 6)
+        row.setContentsMargins(14, 8, 14, 8)
         self.label = QLabel("No active jobs")
         row.addWidget(self.label)
         self.hide()
@@ -253,57 +232,39 @@ class BackgroundProgressBanner(QFrame):
 
 class WalkthroughOverlay(QWidget):
     completed = pyqtSignal()
-    
+
     def __init__(self, parent: QWidget):
         super().__init__(parent)
         self.target_widget = None
         self.message = ""
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        
+
         self.tooltip = QFrame(self)
-        self.tooltip.setStyleSheet("""
-            QFrame {
-                background-color: #1E293B;
-                border: 1px solid rgba(255, 255, 255, 0.1);
-                border-radius: 12px;
-            }
-            QLabel {
-                color: #F8FAFC;
-                font-family: 'Inter', 'Segoe UI', sans-serif;
-                font-size: 15px;
-                border: none;
-                padding: 12px;
-                background: transparent;
-            }
-            QPushButton {
-                background-color: #3B82F6;
-                color: white;
-                padding: 8px 16px;
-                border-radius: 6px;
-                font-weight: 600;
-                font-family: 'Inter', 'Segoe UI', sans-serif;
-                font-size: 13px;
-                border: none;
-            }
-            QPushButton:hover {
-                background-color: #2563EB;
-            }
-        """)
+        self.tooltip.setStyleSheet(
+            f"""
+            QFrame {{ background-color: {theme.PAPER}; border-radius: 12px; }}
+            QLabel {{ color: {theme.PAPER_INK}; font-size: 11pt; padding: 12px; background: transparent; }}
+            QPushButton {{ background-color: {theme.BAR}; color: {theme.PAPER}; border: none;
+                           padding: 8px 16px; border-radius: 7px; font-weight: 650; }}
+            QPushButton:hover {{ background-color: #2a2a2a; }}
+            """
+        )
         vbox = QVBoxLayout(self.tooltip)
-        
+
         self.lbl_msg = QLabel()
         self.lbl_msg.setWordWrap(True)
-        self.lbl_msg.setMinimumWidth(250)
+        self.lbl_msg.setMinimumWidth(260)
         vbox.addWidget(self.lbl_msg)
-        
+
         btn_layout = QHBoxLayout()
         self.btn_next = QPushButton("Next")
+        self.btn_next.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_next.clicked.connect(self.on_next)
         btn_layout.addStretch()
         btn_layout.addWidget(self.btn_next)
         vbox.addLayout(btn_layout)
-        
+
         self.tooltip.hide()
         self.hide()
 
@@ -311,96 +272,67 @@ class WalkthroughOverlay(QWidget):
         self.target_widget = widget
         self.lbl_msg.setText(message)
         self.btn_next.setText(btn_text)
-        
-        # Resize to cover the parent window
+
         if self.parentWidget():
             self.resize(self.parentWidget().size())
-        
+
+        self.tooltip.adjustSize()
+        tt_w = self.tooltip.width()
+        tt_h = self.tooltip.height()
         if self.target_widget:
-            target_global = self.target_widget.mapToGlobal(QPoint(0, 0))
-            local_pos = self.mapFromGlobal(target_global)
-            
-            self.tooltip.adjustSize()
-            tt_w = self.tooltip.width()
-            tt_h = self.tooltip.height()
-            
+            local_pos = self.mapFromGlobal(self.target_widget.mapToGlobal(QPoint(0, 0)))
             x = local_pos.x() + (self.target_widget.width() - tt_w) // 2
             y = local_pos.y() + self.target_widget.height() + 15
-            
-            if x < 10: x = 10
-            if x + tt_w > self.width() - 10: x = self.width() - tt_w - 10
-            if y + tt_h > self.height() - 10: y = local_pos.y() - tt_h - 10
-            
+            x = max(10, min(x, self.width() - tt_w - 10))
+            if y + tt_h > self.height() - 10:
+                y = local_pos.y() - tt_h - 10
             self.tooltip.move(x, y)
-            self.tooltip.show()
         else:
-            # If no target, center the tooltip
-            self.tooltip.adjustSize()
-            self.tooltip.move((self.width() - self.tooltip.width()) // 2, (self.height() - self.tooltip.height()) // 2)
-            self.tooltip.show()
-            
+            self.tooltip.move((self.width() - tt_w) // 2, (self.height() - tt_h) // 2)
+        self.tooltip.show()
+
         self.show()
         self.raise_()
         self.update()
 
     def on_next(self):
         self.completed.emit()
-        
+
+    def _target_rect(self, pad: int) -> QRect | None:
+        if not (self.target_widget and self.target_widget.isVisible()):
+            return None
+        local_pos = self.mapFromGlobal(self.target_widget.mapToGlobal(QPoint(0, 0)))
+        rect = QRect(local_pos, self.target_widget.size())
+        rect.adjust(-pad, -pad, pad, pad)
+        return rect
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        
-        # Create a full screen path
         path = QPainterPath()
         path.addRect(QRectF(self.rect()))
-        
-        if self.target_widget and self.target_widget.isVisible():
-            target_global = self.target_widget.mapToGlobal(QPoint(0, 0))
-            local_pos = self.mapFromGlobal(target_global)
-            rect = QRect(local_pos, self.target_widget.size())
-            rect.adjust(-3, -3, 3, 3)
-            
-            # Subtract the hole from the dark overlay
+        rect = self._target_rect(4)
+        if rect is not None:
             hole = QPainterPath()
             hole.addRoundedRect(QRectF(rect), 10, 10)
             path = path.subtracted(hole)
-            
-            # Fill the overlay (dimming effect)
-            painter.fillPath(path, QColor(0, 0, 0, 180))
-            
-            # Draw modern glowing highlight
-            pen = QPen(QColor("#3B82F6"))
+            painter.fillPath(path, QColor(0, 0, 0, 190))
+            pen = QPen(QColor(theme.PAPER))
             pen.setWidth(2)
             painter.setPen(pen)
             painter.drawRoundedRect(QRectF(rect), 10, 10)
-            
-            # Outer subtle glow
-            glow_pen = QPen(QColor(59, 130, 246, 60))
-            glow_pen.setWidth(6)
-            painter.setPen(glow_pen)
-            painter.drawRoundedRect(QRectF(rect), 10, 10)
         else:
-            painter.fillPath(path, QColor(0, 0, 0, 180))
-            
+            painter.fillPath(path, QColor(0, 0, 0, 190))
+
     def mousePressEvent(self, event):
-        if self.target_widget:
-            target_global = self.target_widget.mapToGlobal(QPoint(0, 0))
-            local_pos = self.mapFromGlobal(target_global)
-            rect = QRect(local_pos, self.target_widget.size())
-            rect.adjust(-6, -6, 6, 6)
-            
-            # If clicking inside the cutout, we want the button to actually be clicked!
-            if rect.contains(event.pos()):
-                self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-                # We repost the event to the application so the button actually receives it
-                # It's cleaner to let the user click the actual button and then we advance the walkthrough.
-                event.ignore()
-                return
-                
-        # Eat the event if clicking on the dark mask
+        rect = self._target_rect(6)
+        if rect is not None and rect.contains(event.pos()):
+            # let the click reach the real button under the cut-out
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            event.ignore()
+            return
         event.accept()
 
     def mouseReleaseEvent(self, event):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         event.ignore()
-

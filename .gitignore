@@ -28,3 +28,6 @@ audit_data/
 demo_data/
 *.docx
 *.pdf
+.venv/
+# your own settings (the app creates this)
+config.json

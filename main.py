@@ -5,9 +5,8 @@ import sys
 import uuid
 import multiprocessing
 
-import qdarktheme
-from PyQt6.QtCore import Qt, pyqtSignal, QThreadPool, QUrl, QTimer
-from PyQt6.QtGui import QFont, QIcon, QGuiApplication, QColor, QTextCursor, QTextCharFormat, QDesktopServices, QAction
+from PyQt6.QtCore import Qt, pyqtSignal, QThreadPool, QUrl, QTimer, QSize
+from PyQt6.QtGui import QFont, QFontInfo, QIcon, QGuiApplication, QColor, QTextCursor, QTextCharFormat, QTextBlockFormat, QDesktopServices, QAction
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -38,6 +37,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QDialog,
     QMessageBox,
+    QProgressBar,
 )
 
 from audit import AuditLogger, delete_history_entries, clear_all_history, DEFAULT_LOG_FILE
@@ -50,7 +50,12 @@ from ui_components import (
     WalkthroughOverlay,
 )
 from worker import RedactionWorker, ApplyRedactionWorker
-from licensing import LicenseManager
+import theme
+from ui_components import set_kind, restyle
+
+# Read before the multiprocessing guard below pins cpu_count to 1 for spaCy's workers,
+# so the Settings page can still offer more than one file at a time.
+REAL_CPU_COUNT = os.cpu_count() or 1
 
 
 if __name__ == "__main__":
@@ -146,9 +151,6 @@ class AppConfig:
             "redaction_style": "[REDACTED]",
             "file_suffix": "_REDACTED",
             "max_concurrent_files": 2,
-            "license_key": "",
-            "license_tier": "Free",
-            "activation_token": ""
         }
         changed = False
         for key, value in defaults.items():
@@ -179,91 +181,9 @@ class AppConfig:
 class SidebarButton(QPushButton):
     def __init__(self, text: str):
         super().__init__(text)
+        self.setObjectName("NavButton")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet(
-            """
-            QPushButton {
-                text-align: left;
-                padding: 12px 16px;
-                border-radius: 8px;
-                color: #94A3B8;
-                background-color: transparent;
-                font-family: 'Inter', 'Segoe UI', sans-serif;
-                font-size: 14px;
-                font-weight: 500;
-                border: none;
-            }
-            QPushButton:checked {
-                background-color: rgba(59, 130, 246, 0.15);
-                color: #3B82F6;
-                font-weight: 600;
-            }
-            QPushButton:hover:!checked {
-                background-color: rgba(255, 255, 255, 0.05);
-                color: #F8FAFC;
-            }
-            """
-        )
-
-
-class LicenseDialog(QDialog):
-    def __init__(self, current_tier="Free", parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Unlock Professional Features")
-        self.setFixedWidth(450)
-        self.license_manager = LicenseManager()
-        
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(16)
-
-        title = QLabel("Activate Your License")
-        title.setFont(QFont("Inter", 18, QFont.Weight.Bold))
-        layout.addWidget(title)
-
-        desc = QLabel(
-            "Redactor Solo and Pro features require an active license.\n"
-            "Please enter your key below to unlock the application."
-        )
-        desc.setWordWrap(True)
-        desc.setStyleSheet("color: #94A3B8;")
-        layout.addWidget(desc)
-
-        self.key_input = QLineEdit()
-        self.key_input.setPlaceholderText("XXXX-XXXX-XXXX-XXXX")
-        self.key_input.setStyleSheet(
-            "padding: 10px; border: 1px solid #334155; border-radius: 6px; background: #0F172A;"
-        )
-        layout.addWidget(self.key_input)
-
-        self.btn_activate = QPushButton("Activate Pro Features")
-        self.btn_activate.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_activate.setStyleSheet(
-            "padding: 12px; background-color: #3B82F6; color: white; font-weight: 600; border-radius: 6px;"
-        )
-        self.btn_activate.clicked.connect(self.handle_activation)
-        layout.addWidget(self.btn_activate)
-
-        buy_label = QLabel("<a href='https://theredactor.netlify.app/#pricing' style='color: #3B82F6; text-decoration: none;'>Don't have a key? Buy one here.</a>")
-        buy_label.setOpenExternalLinks(True)
-        buy_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(buy_label)
-
-    def handle_activation(self):
-        key = self.key_input.text().strip()
-        if not key:
-            return
-
-        success, tier, message = self.license_manager.activate_online(key)
-        
-        if success:
-            QMessageBox.information(self, "Success", message)
-            self.tier = tier
-            self.license_key = key
-            self.accept()
-        else:
-            QMessageBox.warning(self, "Activation Failed", message)
 
 
 class OnboardingPage(QWidget):
@@ -272,25 +192,44 @@ class OnboardingPage(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(48, 48, 48, 48)
-        layout.setSpacing(14)
+        layout.setContentsMargins(64, 48, 64, 48)
+        layout.setSpacing(12)
 
-        title = QLabel("Welcome to The Redactor")
-        title.setFont(QFont("Inter", 24, QFont.Weight.Bold))
-        subtitle = QLabel("Everything runs locally on your device. Enter your name to continue.")
-        subtitle.setStyleSheet("color: #a0a0a8;")
+        mark = QLabel(theme.wordmark_html())
+        mark.setObjectName("Wordmark")
+        mark.setTextFormat(Qt.TextFormat.RichText)
 
+        title = QLabel("Black out what shouldn't be shared.")
+        title.setObjectName("PageTitle")
+        title.setWordWrap(True)
+        subtitle = QLabel(
+            "Drop in a contract, a statement or an HR file. The Redactor finds names, places, "
+            "emails and phone numbers, you decide what goes, and it saves a clean copy. "
+            "Everything happens on this computer."
+        )
+        subtitle.setObjectName("PageLede")
+        subtitle.setWordWrap(True)
+        subtitle.setMaximumWidth(560)
+
+        ask = QLabel("What should the audit log call you?")
+        ask.setObjectName("SectionTitle")
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("Your name")
         self.name_input.setMaximumWidth(420)
+        self.name_input.returnPressed.connect(self._submit)
 
         save_btn = QPushButton("Continue")
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         save_btn.setMaximumWidth(180)
         save_btn.clicked.connect(self._submit)
 
         layout.addStretch()
+        layout.addWidget(mark)
+        layout.addSpacing(18)
         layout.addWidget(title)
         layout.addWidget(subtitle)
+        layout.addSpacing(16)
+        layout.addWidget(ask)
         layout.addWidget(self.name_input)
         layout.addWidget(save_btn)
         layout.addStretch()
@@ -301,6 +240,27 @@ class OnboardingPage(QWidget):
             self.completed.emit(name)
 
 
+class StatCard(QFrame):
+    def __init__(self, label: str, singular: str | None = None):
+        super().__init__()
+        self.setObjectName("StatCard")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(2)
+        self.value = QLabel("0")
+        self.value.setObjectName("StatValue")
+        self._plural = label
+        self._singular = singular or label
+        self.caption = QLabel(label)
+        self.caption.setObjectName("StatLabel")
+        layout.addWidget(self.value)
+        layout.addWidget(self.caption)
+
+    def set_value(self, n: int):
+        self.value.setText(f"{n:,}")
+        self.caption.setText(self._singular if n == 1 else self._plural)
+
+
 class DashboardPage(QWidget):
     startBatchRequested = pyqtSignal()
     howItWorksRequested = pyqtSignal()
@@ -308,61 +268,114 @@ class DashboardPage(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 28, 28, 28)
+        layout.setContentsMargins(36, 32, 36, 32)
         layout.setSpacing(14)
 
         self.greeting = QLabel("Welcome back")
-        self.greeting.setFont(QFont("Inter", 20, QFont.Weight.Bold))
+        self.greeting.setObjectName("PageTitle")
+        lede = QLabel("Everything stays on this computer. Nothing you open here is uploaded.")
+        lede.setObjectName("PageLede")
 
         stats_row = QHBoxLayout()
-        self.total_files = QLabel("Files Redacted: 0")
-        self.total_approved = QLabel("Approved Items: 0")
-        self.total_rejected = QLabel("Rejected Items: 0")
-        for widget in (self.total_files, self.total_approved, self.total_rejected):
-            panel = QFrame()
-            panel.setStyleSheet(
-                "background-color: #1A1D27; border: 1px solid #2A2F3D; border-radius: 12px; padding: 6px;"
-            )
-            p_layout = QVBoxLayout(panel)
-            p_layout.addWidget(widget)
-            stats_row.addWidget(panel)
+        stats_row.setSpacing(12)
+        self.card_files = StatCard("files cleaned and saved", "file cleaned and saved")
+        self.card_approved = StatCard("items blacked out", "item blacked out")
+        self.card_rejected = StatCard("items you chose to keep", "item you chose to keep")
+        for card in (self.card_files, self.card_approved, self.card_rejected):
+            stats_row.addWidget(card)
 
-        self.start_btn = QPushButton("Start New Batch")
+        self.start_btn = QPushButton("Start a new batch")
+        self.start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_btn.clicked.connect(self.startBatchRequested.emit)
-        
-        self.how_btn = QPushButton("How It Works")
+
+        self.how_btn = set_kind(QPushButton("Show me around"), "secondary")
+        self.how_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.how_btn.clicked.connect(self.howItWorksRequested.emit)
-        self.how_btn.setStyleSheet("background-color: transparent; border: 1px solid #3B82F6; color: #3B82F6;")
-        
+
         btn_layout = QHBoxLayout()
+        btn_layout.setSpacing(10)
         btn_layout.addWidget(self.start_btn)
         btn_layout.addWidget(self.how_btn)
         btn_layout.addStretch()
 
+        steps = QLabel(
+            "<b>1</b>&nbsp; Drop files in &nbsp;&nbsp;·&nbsp;&nbsp; <b>2</b>&nbsp; Untick anything that should stay "
+            "&nbsp;&nbsp;·&nbsp;&nbsp; <b>3</b>&nbsp; Save the clean copy"
+        )
+        steps.setObjectName("Muted")
+        steps.setTextFormat(Qt.TextFormat.RichText)
+
         layout.addWidget(self.greeting)
+        layout.addWidget(lede)
+        layout.addSpacing(10)
         layout.addLayout(stats_row)
+        layout.addSpacing(10)
         layout.addLayout(btn_layout)
+        layout.addSpacing(6)
+        layout.addWidget(steps)
+
+        self.recent_title = QLabel("Recently cleaned")
+        self.recent_title.setObjectName("SectionTitle")
+        self.recent_list = QListWidget()
+        self.recent_list.setObjectName("Recent")
+        self.recent_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.recent_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.recent_list.setMaximumHeight(5 * 44 + 8)
+        layout.addSpacing(18)
+        layout.addWidget(self.recent_title)
+        layout.addWidget(self.recent_list)
         layout.addStretch()
+        self.set_recent([])
+
+    def set_recent(self, rows: list):
+        """rows: newest first, each {'file', 'date', 'removed'}"""
+        self.recent_list.clear()
+        visible = bool(rows)
+        self.recent_title.setVisible(visible)
+        self.recent_list.setVisible(visible)
+        for row in rows[:5]:
+            removed = row.get("removed", 0)
+            text = f"{row.get('file', '')}     {removed} item{'s' if removed != 1 else ''} blacked out  ·  {row.get('date', '')}"
+            item = QListWidgetItem(text)
+            item.setSizeHint(QSize(0, 44))
+            self.recent_list.addItem(item)
 
     def set_user(self, name: str):
-        self.greeting.setText(f"Welcome back, {name}")
+        hour = datetime.datetime.now().hour
+        part = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
+        first = name.split()[0] if name.split() else name
+        self.greeting.setText(f"{part}, {first}")
 
     def set_stats(self, files_redacted: int, approved: int, rejected: int):
-        self.total_files.setText(f"Files Redacted: {files_redacted}")
-        self.total_approved.setText(f"Approved Items: {approved}")
-        self.total_rejected.setText(f"Rejected Items: {rejected}")
-
+        self.card_files.set_value(files_redacted)
+        self.card_approved.set_value(approved)
+        self.card_rejected.set_value(rejected)
 
 class BatchPage(QWidget):
     filesDropped = pyqtSignal(list)
     reviewRequested = pyqtSignal(str)
     cancelRequested = pyqtSignal(str)
 
+    STATUS_LABELS = {
+        "Pending": "Waiting",
+        "Analyzing": "Reading",
+        "Ready for Review": "Ready to review",
+        "Redacting": "Saving",
+        "Done": "Saved",
+        "Failed": "Couldn't read this file",
+        "Cancelled": "Removed",
+    }
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setContentsMargins(36, 32, 36, 32)
         layout.setSpacing(12)
+
+        title = QLabel("Batch")
+        title.setObjectName("PageTitle")
+        lede = QLabel("Each file is read and checked for names, places, emails and numbers. Open one to review it.")
+        lede.setObjectName("PageLede")
+        lede.setWordWrap(True)
 
         self.dropzone = MultiFileDropZone()
         self.dropzone.filesDropped.connect(self.filesDropped.emit)
@@ -370,28 +383,35 @@ class BatchPage(QWidget):
         self.dropzone.setMinimumHeight(140)
 
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["Filename", "Status", "Progress", "Actions", "Path", "FileId"])
+        self.table.setHorizontalHeaderLabels(["File", "Status", "Progress", "", "Path", "FileId"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(2, 160)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(3, 200)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.table.setShowGrid(False)
         self.table.setColumnHidden(4, True)
         self.table.setColumnHidden(5, True)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(48)
+        self.table.verticalHeader().setDefaultSectionSize(52)
         self.table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
 
+        layout.addWidget(title)
+        layout.addWidget(lede)
+        layout.addSpacing(6)
         layout.addWidget(self.dropzone)
         layout.addWidget(self.table)
 
     def _browse_files(self):
         files, _ = QFileDialog.getOpenFileNames(
             self,
-            "Select Documents",
+            "Choose documents to redact",
             "",
-            "Documents (*.pdf *.docx)"
+            "PDF and Word documents (*.pdf *.docx)"
         )
         if files:
             self.filesDropped.emit(files)
@@ -400,8 +420,18 @@ class BatchPage(QWidget):
         row = self.table.rowCount()
         self.table.insertRow(row)
         self.table.setItem(row, 0, QTableWidgetItem(file_name))
-        self.table.setItem(row, 1, QTableWidgetItem("Pending"))
-        self.table.setItem(row, 2, QTableWidgetItem("0%"))
+        waiting = QTableWidgetItem("Waiting")
+        waiting.setForeground(QColor(theme.MUTED))
+        self.table.setItem(row, 1, waiting)
+        bar_cell = QWidget()
+        bar_layout = QHBoxLayout(bar_cell)
+        bar_layout.setContentsMargins(10, 0, 14, 0)
+        bar = QProgressBar()
+        bar.setRange(0, 100)
+        bar.setValue(0)
+        bar.setTextVisible(False)
+        bar_layout.addWidget(bar)
+        self.table.setCellWidget(row, 2, bar_cell)
 
         action_widget = RowActionWidget(file_id)
         action_widget.reviewRequested.connect(self.reviewRequested.emit)
@@ -425,24 +455,28 @@ class BatchPage(QWidget):
             return
         status_item = self.table.item(row, 1)
         if status_item:
-            status_item.setText(value)
+            status_item.setText(self.STATUS_LABELS.get(value, value))
+            colour = theme.PAPER if value == "Ready for Review" else "#f08a77" if value == "Failed" else theme.MUTED
+            status_item.setForeground(QColor(colour))
 
     def set_progress(self, file_id: str, value: int):
         row = self._row_for_file_id(file_id)
         if row < 0:
             return
-        progress_item = self.table.item(row, 2)
-        if progress_item:
-            progress_item.setText(f"{value}%")
+        cell = self.table.cellWidget(row, 2)
+        bar = cell.findChild(QProgressBar) if cell else None
+        if bar:
+            bar.setValue(max(0, min(100, int(value))))
 
     def remove_file_row(self, file_id: str):
         row = self._row_for_file_id(file_id)
         if row < 0:
             return
-        action_widget = self.table.cellWidget(row, 3)
-        if action_widget:
-            action_widget.setParent(None)
-            action_widget.deleteLater()
+        for col in (2, 3):
+            widget = self.table.cellWidget(row, col)
+            if widget:
+                widget.setParent(None)
+                widget.deleteLater()
         self.table.removeRow(row)
 
 
@@ -455,23 +489,31 @@ class HistoryPage(QWidget):
         self._confirm_armed = {"clear_all": False}
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setContentsMargins(36, 32, 36, 32)
         layout.setSpacing(10)
 
+        title = QLabel("History")
+        title.setObjectName("PageTitle")
+        lede = QLabel("Every saved file, who reviewed it and what was removed. Kept in a local audit log.")
+        lede.setObjectName("PageLede")
+        layout.addWidget(title)
+        layout.addWidget(lede)
+        layout.addSpacing(6)
+
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Search by file name...")
+        self.search_input.setPlaceholderText("Search by file name")
         self.search_input.textChanged.connect(self._filter_rows)
 
         button_row = QHBoxLayout()
-        self.btn_delete_selected = QPushButton("Delete Selected")
-        self.btn_clear_all = QPushButton("Clear All History")
+        self.btn_delete_selected = set_kind(QPushButton("Delete selected"), "secondary")
+        self.btn_clear_all = set_kind(QPushButton("Clear all history"), "danger")
 
         self.btn_delete_selected.clicked.connect(self._request_delete_selected)
         self.btn_clear_all.clicked.connect(
             lambda: self._arm_or_execute_confirm(
                 key="clear_all",
                 button=self.btn_clear_all,
-                default_text="Clear All History",
+                default_text="Clear all history",
                 action=self.clearAllRequested.emit,
             )
         )
@@ -482,7 +524,8 @@ class HistoryPage(QWidget):
 
         # 5 columns: Select (checkbox), File, Date, Words Redacted, Rejected Items
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Select", "File", "Date", "Words Redacted", "Rejected Items"])
+        self.table.setHorizontalHeaderLabels(["", "File", "Saved", "Words removed", "Kept"])
+        self.table.setShowGrid(False)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
@@ -511,15 +554,20 @@ class HistoryPage(QWidget):
             return
 
         self._confirm_armed[key] = True
-        button.setText("Are you sure? Click again")
-        button.setStyleSheet(
-            "background-color: #8b1e1e; color: white; border: 1px solid #b33636; border-radius: 6px;"
-        )
+        # each arming gets its own token, so an older timer can't disarm a newer click
+        token = object()
+        self._confirm_token = getattr(self, "_confirm_token", {})
+        self._confirm_token[key] = token
+        button.setText("Click again to confirm")
+        button.setProperty("armed", "true")
+        restyle(button)
 
-        QTimer.singleShot(3000, lambda: self._expire_confirm(key, button, default_text))
+        QTimer.singleShot(3000, lambda: self._expire_confirm(key, button, default_text, token))
 
-    def _expire_confirm(self, key: str, button: QPushButton, default_text: str):
+    def _expire_confirm(self, key: str, button: QPushButton, default_text: str, token=None):
         if not self._confirm_armed.get(key, False):
+            return
+        if token is not None and getattr(self, "_confirm_token", {}).get(key) is not token:
             return
         self._confirm_armed[key] = False
         self._reset_confirm_button(button, default_text)
@@ -527,7 +575,8 @@ class HistoryPage(QWidget):
     @staticmethod
     def _reset_confirm_button(button: QPushButton, default_text: str):
         button.setText(default_text)
-        button.setStyleSheet("")
+        button.setProperty("armed", "false")
+        restyle(button)
 
     def get_selected_filenames(self) -> list[str]:
         """Extract filenames from checked rows (column 0 has checkboxes)."""
@@ -589,6 +638,14 @@ class SettingsView(QWidget):
         "PHONE_NUMBER",
         "US_SSN",
     ]
+    ENTITY_LABELS = {
+        "PERSON": "Names",
+        "LOCATION": "Places",
+        "ORGANIZATION": "Organisations",
+        "EMAIL_ADDRESS": "Email addresses",
+        "PHONE_NUMBER": "Phone numbers",
+        "US_SSN": "US Social Security numbers",
+    }
 
     def __init__(self):
         super().__init__()
@@ -606,30 +663,19 @@ class SettingsView(QWidget):
 
         body = QWidget()
         form = QVBoxLayout(body)
-        form.setContentsMargins(24, 24, 24, 24)
-        form.setSpacing(14)
+        form.setContentsMargins(36, 32, 36, 32)
+        form.setSpacing(12)
 
         title = QLabel("Settings")
-        title.setFont(QFont("Inter", 18, QFont.Weight.Bold))
+        title.setObjectName("PageTitle")
         form.addWidget(title)
 
-        det_label = QLabel("Detection Engine Tuning")
-        det_label.setFont(QFont("Inter", 12, QFont.Weight.Bold))
+        det_label = QLabel("What to look for")
+        det_label.setObjectName("SectionTitle")
         form.addWidget(det_label)
 
-        # License Status Row
-        status_row = QHBoxLayout()
-        self.tier_badge = QLabel("FREE TIER")
-        self.tier_badge.setStyleSheet(
-            "padding: 4px 8px; background: #334155; color: #94A3B8; border-radius: 4px; font-weight: bold; font-size: 10px;"
-        )
-        status_row.addWidget(QLabel("Current Plan:"))
-        status_row.addWidget(self.tier_badge)
-        status_row.addStretch()
-        form.addLayout(status_row)
-
         threshold_row = QHBoxLayout()
-        threshold_row.addWidget(QLabel("Confidence Threshold"))
+        threshold_row.addWidget(QLabel("How sure the model must be"))
         self.threshold_value = QLabel("0.60")
         self.threshold_slider = QSlider(Qt.Orientation.Horizontal)
         self.threshold_slider.setRange(0, 100)
@@ -639,37 +685,34 @@ class SettingsView(QWidget):
         threshold_row.addWidget(self.threshold_value)
         form.addLayout(threshold_row)
 
-        form.addWidget(QLabel("Target Entities"))
+        form.addWidget(QLabel("Kinds of information"))
         entity_grid = QGridLayout()
         self.entity_checks = {}
-        pro_entities = {"US_SSN"}
         for idx, entity in enumerate(self.ENTITY_CHOICES):
-            label_text = entity
-            if entity in pro_entities:
-                label_text += " (PRO)"
-            cb = QCheckBox(label_text)
+            cb = QCheckBox(self.ENTITY_LABELS.get(entity, entity))
             cb.setChecked(True)
             self.entity_checks[entity] = cb
             entity_grid.addWidget(cb, idx // 3, idx % 3)
         form.addLayout(entity_grid)
 
-        form.addWidget(QLabel("Custom Allow-List (comma separated)"))
+        form.addWidget(QLabel("Never black out these words (separate with commas)"))
         self.allow_list_edit = QTextEdit()
+        self.allow_list_edit.setObjectName("Field")
         self.allow_list_edit.setPlaceholderText("Example: Employer, Employee, Confidential Settlement and Release Agreement")
         self.allow_list_edit.setFixedHeight(90)
         form.addWidget(self.allow_list_edit)
 
-        exp_label = QLabel("Export Preferences")
-        exp_label.setFont(QFont("Inter", 12, QFont.Weight.Bold))
+        exp_label = QLabel("Saving")
+        exp_label.setObjectName("SectionTitle")
         form.addWidget(exp_label)
 
         path_row = QHBoxLayout()
         self.path_input = QLineEdit()
         self.path_input.setReadOnly(True)
         self.path_input.setPlaceholderText("No export folder selected")
-        browse_btn = QPushButton("Browse...")
+        browse_btn = set_kind(QPushButton("Change…"), "secondary")
         browse_btn.clicked.connect(self.browseRequested.emit)
-        open_btn = QPushButton("Open Folder")
+        open_btn = set_kind(QPushButton("Open folder"), "secondary")
         open_btn.clicked.connect(self.openFolderRequested.emit)
         path_row.addWidget(self.path_input, 1)
         path_row.addWidget(browse_btn)
@@ -677,48 +720,51 @@ class SettingsView(QWidget):
         form.addLayout(path_row)
 
         style_row = QHBoxLayout()
-        style_row.addWidget(QLabel("Redaction Style"))
+        style_row.addWidget(QLabel("Replace removed text with"))
         self.redaction_style_combo = QComboBox()
         self.redaction_style_combo.addItems(["[REDACTED]", "████████", "[PII_TYPE]"])
         style_row.addWidget(self.redaction_style_combo, 1)
         form.addLayout(style_row)
 
         suffix_row = QHBoxLayout()
-        suffix_row.addWidget(QLabel("File Suffix"))
+        suffix_row.addWidget(QLabel("Add to the file name"))
         self.file_suffix_input = QLineEdit("_REDACTED")
         suffix_row.addWidget(self.file_suffix_input, 1)
         form.addLayout(suffix_row)
 
-        sys_label = QLabel("System & Performance")
-        sys_label.setFont(QFont("Inter", 12, QFont.Weight.Bold))
+        sys_label = QLabel("Performance")
+        sys_label.setObjectName("SectionTitle")
         form.addWidget(sys_label)
 
         threads_row = QHBoxLayout()
-        threads_row.addWidget(QLabel("Max Concurrent Files (Threads)"))
+        threads_row.addWidget(QLabel("Files to read at the same time"))
         self.thread_spin = QSpinBox()
-        self.thread_spin.setRange(1, max(1, os.cpu_count() or 1))
+        # each file loads the language model, so more than four rarely helps
+        self.thread_spin.setRange(1, max(1, min(4, REAL_CPU_COUNT)))
+        self.thread_spin.setMaximumWidth(110)
         self.thread_spin.setValue(2)
         threads_row.addWidget(self.thread_spin)
         form.addLayout(threads_row)
 
-        self.save_btn = QPushButton("Apply & Save Settings")
+        self.save_btn = QPushButton("Save settings")
+        self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.save_btn.clicked.connect(self._emit_saved_settings)
-        form.addWidget(self.save_btn)
+        form.addWidget(self.save_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
         # Data Management Section
-        data_mgmt_label = QLabel("Data Management")
-        data_mgmt_label.setFont(QFont("Inter", 12, QFont.Weight.Bold))
+        data_mgmt_label = QLabel("Your data")
+        data_mgmt_label.setObjectName("SectionTitle")
         form.addWidget(data_mgmt_label)
 
         data_mgmt_row = QHBoxLayout()
-        self.btn_reset_stats = QPushButton("Reset Dashboard Stats")
-        self.btn_clear_all_data = QPushButton("Clear All App Data")
+        self.btn_reset_stats = set_kind(QPushButton("Reset dashboard numbers"), "secondary")
+        self.btn_clear_all_data = set_kind(QPushButton("Clear all app data"), "danger")
 
         self.btn_reset_stats.clicked.connect(
             lambda: self._arm_or_execute_confirm(
                 key="reset_stats",
                 button=self.btn_reset_stats,
-                default_text="Reset Dashboard Stats",
+                default_text="Reset dashboard numbers",
                 action=self.statsResetRequested.emit,
             )
         )
@@ -726,7 +772,7 @@ class SettingsView(QWidget):
             lambda: self._arm_or_execute_confirm(
                 key="clear_all_data",
                 button=self.btn_clear_all_data,
-                default_text="Clear All App Data",
+                default_text="Clear all app data",
                 action=self.allDataClearedRequested.emit,
             )
         )
@@ -756,15 +802,20 @@ class SettingsView(QWidget):
             return
 
         self._confirm_armed[key] = True
-        button.setText("Are you sure? Click again")
-        button.setStyleSheet(
-            "background-color: #8b1e1e; color: white; border: 1px solid #b33636; border-radius: 6px;"
-        )
+        # each arming gets its own token, so an older timer can't disarm a newer click
+        token = object()
+        self._confirm_token = getattr(self, "_confirm_token", {})
+        self._confirm_token[key] = token
+        button.setText("Click again to confirm")
+        button.setProperty("armed", "true")
+        restyle(button)
 
-        QTimer.singleShot(3000, lambda: self._expire_confirm(key, button, default_text))
+        QTimer.singleShot(3000, lambda: self._expire_confirm(key, button, default_text, token))
 
-    def _expire_confirm(self, key: str, button: QPushButton, default_text: str):
+    def _expire_confirm(self, key: str, button: QPushButton, default_text: str, token=None):
         if not self._confirm_armed.get(key, False):
+            return
+        if token is not None and getattr(self, "_confirm_token", {}).get(key) is not token:
             return
         self._confirm_armed[key] = False
         self._reset_confirm_button(button, default_text)
@@ -772,7 +823,8 @@ class SettingsView(QWidget):
     @staticmethod
     def _reset_confirm_button(button: QPushButton, default_text: str):
         button.setText(default_text)
-        button.setStyleSheet("")
+        button.setProperty("armed", "false")
+        restyle(button)
 
     def collect_values(self) -> dict:
         checked_entities = [e for e, cb in self.entity_checks.items() if cb.isChecked()]
@@ -795,24 +847,9 @@ class SettingsView(QWidget):
         self.threshold_slider.setValue(int(float(config.get_setting("confidence_threshold", 0.6)) * 100))
         self._update_threshold_label()
 
-        current_tier = config.get_setting("license_tier", "Free")
-        self.tier_badge.setText(f"{current_tier.upper()} PLAN")
-        if current_tier == "Free":
-            self.tier_badge.setStyleSheet("padding: 4px 8px; background: #334155; color: #94A3B8; border-radius: 4px; font-weight: bold; font-size: 10px;")
-        else:
-            self.tier_badge.setStyleSheet("padding: 4px 8px; background: #1E3A8A; color: #3B82F6; border-radius: 4px; font-weight: bold; font-size: 10px;")
-
         selected_entities = set(config.get_setting("target_entities", self.ENTITY_CHOICES))
-        pro_entities = {"US_SSN"}
         for entity, cb in self.entity_checks.items():
             cb.setChecked(entity in selected_entities)
-            if entity in pro_entities and current_tier == "Free":
-                cb.setEnabled(False)
-                cb.setChecked(False)
-                cb.setToolTip("Upgrade to Pro to unlock sensitive entity detection")
-            else:
-                cb.setEnabled(True)
-                cb.setToolTip("")
 
         allow_list = config.get_setting("custom_allow_list", [])
         self.allow_list_edit.setPlainText(", ".join(allow_list))
@@ -843,62 +880,72 @@ class ReviewPage(QWidget):
         self._manual_snippets = {}  # Track manual additions by (start, end) tuple for easy removal
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 20, 20, 20)
-        root.setSpacing(10)
+        root.setContentsMargins(28, 24, 28, 24)
+        root.setSpacing(12)
 
         top = QHBoxLayout()
-        self.prev_btn = QPushButton("<")
-        self.next_btn = QPushButton(">")
+        top.setSpacing(8)
+        self.back_btn = set_kind(QPushButton("← Batch"), "secondary")
+        self.prev_btn = set_kind(QPushButton("Previous"), "secondary")
+        self.next_btn = set_kind(QPushButton("Next"), "secondary")
         self.context_label = QLabel("File 0 of 0")
+        self.context_label.setObjectName("Context")
         self.context_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.back_btn = QPushButton("Back to Batch Hub")
+        for b in (self.back_btn, self.prev_btn, self.next_btn):
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.prev_btn.clicked.connect(self.previousRequested.emit)
         self.next_btn.clicked.connect(self.nextRequested.emit)
         self.back_btn.clicked.connect(self.backRequested.emit)
 
+        top.addWidget(self.back_btn)
+        top.addSpacing(10)
+        top.addWidget(self.context_label)
         top.addWidget(self.prev_btn)
         top.addWidget(self.next_btn)
-        top.addWidget(self.context_label)
-        top.addWidget(self.back_btn)
 
         legend = QHBoxLayout()
-        legend.setSpacing(10)
+        legend.setSpacing(14)
 
-        approved_chip = QLabel("Approved for Redaction")
-        approved_chip.setStyleSheet(
-            "padding: 4px 10px; border-radius: 10px; "
-            "background-color: #6f2d40; color: #ffeef2; border: 1px solid #a64764;"
-        )
-
-        rejected_chip = QLabel("Rejected (Keep)")
-        rejected_chip.setStyleSheet(
-            "padding: 4px 10px; border-radius: 10px; "
-            "background-color: #2f4a39; color: #e7f6eb; border: 1px solid #4f7d61;"
-        )
+        approved_chip = QLabel("Will be blacked out")
+        approved_chip.setObjectName("LegendBar")
+        rejected_chip = QLabel("Stays in the document")
+        rejected_chip.setObjectName("LegendKeep")
+        hint = QLabel("Untick an item to keep it. Select any text and right-click to black it out too.")
+        hint.setObjectName("Muted")
 
         legend.addWidget(approved_chip)
         legend.addWidget(rejected_chip)
+        legend.addSpacing(6)
+        legend.addWidget(hint)
         legend.addStretch()
 
         body = QHBoxLayout()
 
         # Use QTextEdit instead of QTextBrowser to enable context menu
         self.text_preview = QTextEdit()
+        self.text_preview.setObjectName("Paper")
         self.text_preview.setReadOnly(True)
         self.text_preview.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.text_preview.customContextMenuRequested.connect(self._show_context_menu)
 
         self.entity_list = QListWidget()
         self.entity_list.itemChanged.connect(self._on_item_changed)
-        self.entity_list.setMaximumWidth(420)
+        self.entity_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.entity_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.entity_list.setUniformItemSizes(True)
+        self.entity_list.setMinimumWidth(280)
+        self.entity_list.setMaximumWidth(380)
 
-        body.addWidget(self.text_preview)
+        body.setSpacing(14)
+        body.addWidget(self.text_preview, 1)
         body.addWidget(self.entity_list)
 
         actions = QHBoxLayout()
-        self.apply_current_btn = QPushButton("Apply & Save Current")
-        self.apply_all_btn = QPushButton("Apply All Approved in Batch")
+        self.apply_current_btn = QPushButton("Save clean copy")
+        self.apply_current_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.apply_all_btn = set_kind(QPushButton("Save every reviewed file"), "secondary")
+        self.apply_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.apply_current_btn.clicked.connect(self.applyCurrentRequested.emit)
         self.apply_all_btn.clicked.connect(self.applyAllRequested.emit)
         actions.addWidget(self.apply_current_btn)
@@ -911,13 +958,20 @@ class ReviewPage(QWidget):
         root.addLayout(actions)
 
     def set_context(self, index_1_based: int, total: int, file_name: str):
-        self.context_label.setText(f"File {index_1_based} of {total}  |  {file_name}")
+        self.context_label.setText(f"<b style='color:{theme.TEXT}'>{file_name}</b>&nbsp;&nbsp;·&nbsp;&nbsp;file {index_1_based} of {total}")
 
     def load_document(self, raw_text: str, snippets: list, approved_entities: set):
         self._approved = set(approved_entities)
         self._snippets = list(snippets)
         self._manual_snippets = {}  # Reset manual additions when loading new document
         self.text_preview.setPlainText(raw_text)
+        # book-like leading so bars on neighbouring lines don't touch
+        block = QTextBlockFormat()
+        block.setLineHeight(150.0, 1)  # 1 = proportional height
+        block.setBottomMargin(6)
+        whole = QTextCursor(self.text_preview.document())
+        whole.select(QTextCursor.SelectionType.Document)
+        whole.mergeBlockFormat(block)
         self._refresh_entity_list()
         self._apply_highlighting()
 
@@ -928,9 +982,9 @@ class ReviewPage(QWidget):
 
         # Section 1: AI-Detected Entities
         if self._snippets:
-            section_item = QListWidgetItem("━━ AI-DETECTED ━━")
-            section_item.setFlags(section_item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
-            section_item.setForeground(QColor("#888888"))
+            section_item = QListWidgetItem("Found in this file")
+            section_item.setFlags(Qt.ItemFlag.NoItemFlags)
+            section_item.setForeground(QColor(theme.MUTED))
             font = section_item.font()
             font.setBold(True)
             section_item.setFont(font)
@@ -943,7 +997,7 @@ class ReviewPage(QWidget):
                     continue
                 seen.add(txt)
 
-                display_text = f"{txt}  [{snippet.get('entity_type', 'UNKNOWN')}]"
+                display_text = f"{txt}    ·  {theme.entity_label(snippet.get('entity_type', ''))}"
                 item = QListWidgetItem(display_text)
                 item.setData(Qt.ItemDataRole.UserRole, txt)
                 item.setData(Qt.ItemDataRole.UserRole + 1, "ai")  # Mark as AI-detected
@@ -953,9 +1007,9 @@ class ReviewPage(QWidget):
 
         # Section 2: Manual Additions
         if self._manual_snippets:
-            section_item = QListWidgetItem("━━ MANUAL ADDITIONS ━━")
-            section_item.setFlags(section_item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
-            section_item.setForeground(QColor("#d4a574"))
+            section_item = QListWidgetItem("Added by you (untick to remove)")
+            section_item.setFlags(Qt.ItemFlag.NoItemFlags)
+            section_item.setForeground(QColor(theme.MUTED))
             font = section_item.font()
             font.setBold(True)
             section_item.setFont(font)
@@ -963,7 +1017,7 @@ class ReviewPage(QWidget):
 
             for (start, end), snippet in self._manual_snippets.items():
                 txt = snippet.get("text", "")
-                display_text = f"{txt}  [MANUAL] ✕"
+                display_text = txt
                 item = QListWidgetItem(display_text)
                 item.setData(Qt.ItemDataRole.UserRole, txt)
                 item.setData(Qt.ItemDataRole.UserRole + 1, "manual")  # Mark as manual
@@ -1002,7 +1056,7 @@ class ReviewPage(QWidget):
             return  # No selection, don't show menu
 
         menu = QMenu(self)
-        mark_action = QAction("Mark Selected Text for Redaction", self)
+        mark_action = QAction("Black out this text", self)
         mark_action.triggered.connect(self._mark_selected_for_redaction)
         menu.addAction(mark_action)
 
@@ -1055,16 +1109,25 @@ class ReviewPage(QWidget):
         if doc is None:
             return
 
+        # approved: a solid bar, the way the saved file will read
         approved_format = QTextCharFormat()
-        approved_format.setBackground(QColor("#6f2d40"))
-        approved_format.setForeground(QColor("#ffeef2"))
+        approved_format.setBackground(QColor(theme.BAR))
+        approved_format.setForeground(QColor(theme.BAR))
+        approved_format.setToolTip("Will be blacked out")
 
+        # kept: plain text with a dashed green underline
         rejected_format = QTextCharFormat()
-        rejected_format.setBackground(QColor("#2f4a39"))
-        rejected_format.setForeground(QColor("#e7f6eb"))
+        rejected_format.setBackground(QColor("#dfe9df"))
+        rejected_format.setForeground(QColor(theme.PAPER_INK))
+        rejected_format.setUnderlineStyle(QTextCharFormat.UnderlineStyle.DashUnderline)
+        rejected_format.setUnderlineColor(QColor(theme.KEEP))
+        rejected_format.setToolTip("Stays in the document")
 
         clear_format = QTextCharFormat()
         clear_format.setBackground(QColor("transparent"))
+        clear_format.setForeground(QColor(theme.PAPER_INK))
+        clear_format.setUnderlineStyle(QTextCharFormat.UnderlineStyle.NoUnderline)
+        clear_format.setToolTip("")
 
         reset_cursor = QTextCursor(doc)
         reset_cursor.setPosition(0)
@@ -1104,8 +1167,8 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("The Redactor v0.1.2 (Stable)")
-        self.setMinimumSize(800, 600)
+        self.setWindowTitle("The Redactor")
+        self.setMinimumSize(960, 640)
 
         icon_path = os.path.join(os.path.dirname(__file__), "icon.ico")
         if os.path.exists(icon_path):
@@ -1156,7 +1219,8 @@ class MainWindow(QMainWindow):
 
         content_shell = QWidget()
         content_layout = QVBoxLayout(content_shell)
-        content_layout.setContentsMargins(14, 14, 14, 14)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
 
         self.banner = BackgroundProgressBanner()
         content_layout.addWidget(self.banner)
@@ -1185,26 +1249,6 @@ class MainWindow(QMainWindow):
         self._route_initial_page()
         self._refresh_dashboard_stats()
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        # Force license check on startup for Paid-Only model
-        if self.config.get_setting("license_tier", "Free") == "Free":
-            self.show_license_dialog()
-
-    def show_license_dialog(self):
-        dialog = LicenseDialog(self.config.get_setting("license_tier", "Free"), self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.config.update_settings({
-                "license_key": dialog.license_key,
-                "license_tier": dialog.tier
-            })
-            self.toast.show_toast(f"Plan Activated: {dialog.tier}")
-            if self.stack.currentIndex() == self.PAGE_SETTINGS:
-                self.settings_page.load_from_config(self.config)
-        else:
-            # Hard Lock: Exit if no license is provided
-            sys.exit(0)
-
     def _setup_responsive_window_geometry(self):
         screen = QGuiApplication.primaryScreen()
         if screen is None:
@@ -1223,19 +1267,18 @@ class MainWindow(QMainWindow):
     def _build_sidebar(self) -> QWidget:
         panel = QFrame()
         panel.setObjectName("Sidebar")
-        panel.setFixedWidth(230)
-        panel.setStyleSheet("background-color: #13161F; border-right: 1px solid #202432;")
+        panel.setFixedWidth(220)
 
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(16, 22, 16, 16)
-        layout.setSpacing(8)
+        layout.setContentsMargins(16, 24, 16, 18)
+        layout.setSpacing(4)
 
-        brand = QLabel("THE REDACTOR")
-        brand.setFont(QFont("Inter", 14, QFont.Weight.Bold))
-        brand.setStyleSheet("color: #f4f4f5;")
+        brand = QLabel(theme.wordmark_html())
+        brand.setObjectName("Wordmark")
+        brand.setTextFormat(Qt.TextFormat.RichText)
 
-        self.btn_dashboard = SidebarButton("Dashboard")
-        self.btn_batch = SidebarButton("Batch Redaction")
+        self.btn_dashboard = SidebarButton("Home")
+        self.btn_batch = SidebarButton("Batch")
         self.btn_history = SidebarButton("History")
         self.btn_settings = SidebarButton("Settings")
 
@@ -1246,6 +1289,9 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.btn_history)
         layout.addWidget(self.btn_settings)
         layout.addStretch()
+        note = QLabel("Runs offline.\nFiles never leave\nthis computer.")
+        note.setObjectName("SidebarNote")
+        layout.addWidget(note)
         return panel
 
     def _wire_events(self):
@@ -1403,7 +1449,7 @@ class MainWindow(QMainWindow):
         """Reset only the dashboard counters in config.json (does NOT touch audit log)."""
         self.config.reset_dashboard_counters()
         self.dashboard_page.set_stats(0, 0, 0)
-        self.toast.show_toast("Dashboard stats reset")
+        self.toast.show_toast("Dashboard numbers reset")
 
     def _clear_all_app_data(self):
         """Nuclear option: clear both audit log and dashboard counters."""
@@ -1416,27 +1462,8 @@ class MainWindow(QMainWindow):
     def _enqueue_files(self, file_paths: list):
         valid = [p for p in file_paths if os.path.isfile(p) and p.lower().endswith((".pdf", ".docx"))]
         if not valid:
-            self.toast.show_toast("No supported files detected")
+            self.toast.show_toast("Only PDF and Word (.docx) files can be redacted")
             return
-
-        # Tier Enforcement: Free tier only allows 1 file at a time
-        current_tier = self.config.get_setting("license_tier", "Free")
-        existing_count = len(self.batch_items)
-        if current_tier == "Free" and (len(valid) + existing_count) > 1:
-            dialog = LicenseDialog(current_tier, self)
-            if dialog.exec() == QDialog.DialogCode.Accepted:
-                # Update config with new tier and proceed
-                self.config.update_settings({
-                    "license_key": dialog.license_key,
-                    "license_tier": dialog.tier
-                })
-                self.toast.show_toast(f"Upgraded to {dialog.tier}!")
-            else:
-                self.toast.show_toast("Free tier is limited to 1 file. Upgrade for batch processing.")
-                # Only keep the first file if they didn't upgrade
-                valid = valid[:1] if existing_count == 0 else []
-                if not valid:
-                    return
 
         # Analytics: track files added (one event per file)
         for path in valid:
@@ -1477,7 +1504,7 @@ class MainWindow(QMainWindow):
             self.batch_order.append(file_id)
             self.threadpool.start(worker)
 
-        self.toast.show_toast(f"Queued {len(valid)} file(s)")
+        self.toast.show_toast(f"Reading {len(valid)} file{'s' if len(valid) != 1 else ''}")
         self.navigate(self.PAGE_BATCH)
         self._update_banner_visibility()
 
@@ -1493,7 +1520,14 @@ class MainWindow(QMainWindow):
         self._on_worker_status(file_id, "Analyzing")
 
     def update_file_progress(self, file_id: str, percentage: int, status_text: str):
-        self._on_worker_status(file_id, status_text)
+        # the worker's text is a label for the row; the internal state stays "Analyzing"
+        # so the background banner and the review list keep recognising the file
+        item = self.batch_items.get(file_id)
+        if not item:
+            return
+        if item["status"] in ("Pending", "Analyzing"):
+            item["status"] = "Analyzing"
+        self.batch_page.set_status(file_id, status_text)
         self._on_worker_progress(file_id, percentage)
 
     def _on_worker_progress(self, file_id: str, progress: int):
@@ -1612,6 +1646,8 @@ class MainWindow(QMainWindow):
         index_1 = reviewable.index(file_id) + 1 if file_id in reviewable else 1
         total = len(reviewable) if reviewable else 1
         self.review_page.set_context(index_1, total, item["name"])
+        self.review_page.prev_btn.setEnabled(total > 1)
+        self.review_page.next_btn.setEnabled(total > 1)
         self.review_page.load_document(item["raw_text"], item["snippets"], item["approved_entities"])
 
     def _persist_review_state(self):
@@ -1645,7 +1681,7 @@ class MainWindow(QMainWindow):
             if self.batch_items.get(fid, {}).get("status") == "Ready for Review"
         ]
         if not ready:
-            self.toast.show_toast("No files ready for batch apply")
+            self.toast.show_toast("No reviewed files waiting to be saved")
             return
         for fid in ready:
             self._start_redaction(fid)
@@ -1715,7 +1751,7 @@ class MainWindow(QMainWindow):
                 file_extension=ext,
             )
 
-            self.toast.show_toast(f"Saved: {item['name']}")
+            self.toast.show_toast(f"Saved a clean copy of {item['name']}")
             self._refresh_dashboard_stats()
             self._remove_batch_item(file_id)
         else:
@@ -1753,6 +1789,19 @@ class MainWindow(QMainWindow):
                 elif action.get("action") == "REJECTED":
                     rejected += 1
         self.dashboard_page.set_stats(files_redacted, approved, rejected)
+        recent = []
+        for entry in reversed(logs[-5:]):
+            stamp = entry.get("timestamp", "")
+            try:
+                stamp = datetime.datetime.fromisoformat(stamp).strftime("%d %b, %H:%M")
+            except ValueError:
+                pass
+            recent.append({
+                "file": entry.get("original_filename", "Untitled"),
+                "date": stamp,
+                "removed": sum(1 for a in entry.get("actions", []) if a.get("action") == "APPROVED"),
+            })
+        self.dashboard_page.set_recent(recent)
         if self.config.user_name():
             self.dashboard_page.set_user(self.config.user_name())
 
@@ -1793,7 +1842,7 @@ class MainWindow(QMainWindow):
         ]
         on_batch = self.stack.currentIndex() in (self.PAGE_BATCH, self.PAGE_REVIEW)
         if active and not on_batch:
-            self.banner.update_text(f"{len(active)} file(s) processing in background")
+            self.banner.update_text(f"Still reading {len(active)} file{'s' if len(active) != 1 else ''} in the background")
             self.banner.show()
         else:
             self.banner.hide()
@@ -1803,54 +1852,13 @@ if __name__ == "__main__":
     multiprocessing.freeze_support()
 
     app = QApplication(sys.argv)
-    custom_colors = {
-        "[dark]": {
-            "primary": "#3B82F6",
-            "background": "#0F1117",
-            "base": "#1A1D27",
-            "border": "#2A2F3D"
-        }
-    }
-    
-    custom_css = """
-        QMainWindow, QStackedWidget { background-color: #0F1117; }
-        #Sidebar { background-color: #13161F; border-right: 1px solid #202432; }
-        QFrame { border: none; }
-        QPushButton { 
-            background-color: #3B82F6; 
-            color: white; 
-            border-radius: 6px; 
-            padding: 8px 16px; 
-            font-weight: 600; 
-            font-family: 'Inter', 'Segoe UI', sans-serif;
-            border: none; 
-        }
-        QPushButton:hover { background-color: #2563EB; }
-        QPushButton:pressed { background-color: #1D4ED8; }
-        QListWidget, QTableWidget, QTextEdit { 
-            background-color: #151822; 
-            border: 1px solid #2A2F3D; 
-            color: #E2E8F0; 
-            border-radius: 6px;
-        }
-        QLabel { color: #F8FAFC; font-family: 'Inter', 'Segoe UI', sans-serif; }
-        QLineEdit, QComboBox, QSpinBox { 
-            background-color: #151822; 
-            border: 1px solid #2A2F3D; 
-            color: #F8FAFC; 
-            border-radius: 6px; 
-            padding: 6px 10px; 
-        }
-    """
-
-    try:
-        base_css = qdarktheme.load_stylesheet("dark", custom_colors=custom_colors)
-    except TypeError:
-        base_css = qdarktheme.load_stylesheet("dark")
-        
-    app.setStyleSheet(base_css + custom_css)
-    app.setFont(QFont("Inter", 10))
-
+    app.setStyle("Fusion")
+    app.setStyleSheet(theme.QSS)
+    ui_font = QFont(theme.UI_FONT)
+    ui_font.setPointSizeF(10)
+    if not QFontInfo(ui_font).exactMatch():  # Windows 10 has no Segoe UI Variable
+        ui_font = QFont("Segoe UI", 10)
+    app.setFont(ui_font)
     window = MainWindow()
     window.show()
     sys.exit(app.exec())

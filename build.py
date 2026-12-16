@@ -32,7 +32,8 @@ if __name__ == '__main__':
         '--exclude-module=torch',
         '--exclude-module=tensorflow',
         '--exclude-module=tensorboard',
-        '--add-data=icon.ico;.'
+        '--add-data=icon.ico;.',
+        '--add-data=assets;assets',
     ])
 
     # Brute-force cleanup of problematic heavy libraries that we DON'T need
