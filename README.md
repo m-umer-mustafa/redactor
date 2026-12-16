@@ -51,7 +51,7 @@ Documents are processed locally and never leave your computer. The app sends a f
 
 ## Contributing
 
-Issues and pull requests are welcome. To try a change, run the app from source with `run.bat` / `run.sh`; `python test_core.py` runs a quick stress check of the engine.
+Issues and pull requests are welcome. To try a change, run the app from source with `run.bat` / `run.sh`; `python test_core.py` runs a quick stress check of the engine. Pushing a tag such as `v2.0.1` makes GitHub Actions build the Windows app and attach `Redactor-windows-x64.zip` to that release (`.github/workflows/release.yml`).
 
 ## Licence
 
